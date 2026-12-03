@@ -519,6 +519,8 @@
 <!-- html2canvas（导出 PNG 图片用） -->
 <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"
         onerror="window.__noHtml2canvas=true"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"
+        onerror="window.__noXLSX=true"></script>
 </head>
 <body>
 
@@ -532,10 +534,8 @@
     <button class="btn-team" id="btnTeam" onclick="setTeamCode()" title="设置/切换团队码">👥 团队码</button>
     <span class="sync-status" id="syncStatus"></span> -->
     <button onclick="openContainerList()">📋 柜号</button>
-    <button onclick="exportCSV()">📄 CSV</button>
+    <button onclick="exportExcel()">📊 表格</button>
     <button onclick="exportPNG()">🖼️ 图片</button>
-    <button onclick="exportVisualReport()">📊 HTML</button>
-    <button onclick="exportData()">📤 JSON</button>
     <button onclick="document.getElementById('importFile').click()">📥 导入</button>
     <input type="file" id="importFile" accept=".json" style="display:none" onchange="importData(event)">
   </div>
@@ -2137,6 +2137,77 @@ function csvCell(v) {
   // 如果包含逗号/引号/换行，用引号包裹并把内部双引号翻倍
   if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
   return s;
+}
+
+// ---- 表格导出（.xlsx，Excel/WPS 直接开，含 3 个工作表）----
+function exportExcel() {
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const label = state.selectedBatch !== '' ? getBatchName(state.selectedBatch) : '全部批次';
+  let pool = state.warehouses;
+  if (state.selectedBatch !== '') {
+    pool = pool.filter(w => w.batchId === state.selectedBatch);
+  }
+
+  // 未加载表格库时，退回 CSV
+  if (!window.XLSX) {
+    toast('表格组件未加载，改用 CSV');
+    return exportCSV();
+  }
+
+  // Sheet1：仓库汇总
+  const whAoa = [['批次', '仓库/柜号', '备注', '状态', '种类数', '总件数']];
+  pool.forEach(w => {
+    const qty = w.items.reduce((s, i) => s + (i.qty || 0), 0);
+    const st = getWarehouseStatus(w) === 'empty' ? '空' : ({ half: '装一半', done: '已装完' }[w.status] || '-');
+    whAoa.push([getBatchName(w.batchId), w.name, w.note || '', st, countItemTypes(w), qty]);
+  });
+
+  // Sheet2：物品明细
+  const itemAoa = [['批次', '仓库/柜号', '物品名称', '数量']];
+  pool.forEach(w => {
+    w.items.forEach(it => {
+      itemAoa.push([getBatchName(w.batchId), w.name, it.name, it.qty]);
+    });
+  });
+
+  // Sheet3：物品跨仓库分布
+  const distMap = {};
+  pool.forEach(w => {
+    w.items.forEach((it, idx) => {
+      const k = itemKeyOf(w, it, idx);
+      if (!distMap[k]) distMap[k] = { name: k, list: [] };
+      distMap[k].list.push({ wname: w.name, batch: getBatchName(w.batchId), qty: it.qty });
+    });
+  });
+  const distAoa = [['物品名称', '总数', '分布仓库数', '各仓库分布']];
+  Object.values(distMap).map(v => [v.name, v.list])
+    .sort((a, b) => b[1].reduce((s, x) => s + x.qty, 0) - a[1].reduce((s, x) => s + x.qty, 0))
+    .forEach(([name, raw]) => {
+      const total = raw.reduce((s, x) => s + x.qty, 0);
+      const byWh = {};
+      raw.forEach(d => {
+        const k = d.batch + '·' + d.wname;
+        if (!byWh[k]) byWh[k] = { batch: d.batch, wname: d.wname, qty: 0, cnt: 0 };
+        byWh[k].qty += d.qty;
+        byWh[k].cnt += 1;
+      });
+      const list = Object.values(byWh);
+      distAoa.push([name, total, list.length,
+        list.map(d => `${d.batch}·${d.wname}×${d.qty}${d.cnt > 1 ? `(${d.cnt}项)` : ''}`).join('；')]);
+    });
+
+  const wb = XLSX.utils.book_new();
+  const ws1 = XLSX.utils.aoa_to_sheet(whAoa);
+  const ws2 = XLSX.utils.aoa_to_sheet(itemAoa);
+  const ws3 = XLSX.utils.aoa_to_sheet(distAoa);
+  ws1['!cols'] = [{ wch: 14 }, { wch: 20 }, { wch: 14 }, { wch: 10 }, { wch: 8 }, { wch: 8 }];
+  ws2['!cols'] = [{ wch: 14 }, { wch: 20 }, { wch: 46 }, { wch: 8 }];
+  ws3['!cols'] = [{ wch: 46 }, { wch: 8 }, { wch: 12 }, { wch: 60 }];
+  XLSX.utils.book_append_sheet(wb, ws1, '仓库汇总');
+  XLSX.utils.book_append_sheet(wb, ws2, '物品明细');
+  XLSX.utils.book_append_sheet(wb, ws3, '物品分布');
+  XLSX.writeFile(wb, `装柜数据_${label}_${dateStr}.xlsx`);
+  toast('表格已导出（' + label + '）');
 }
 
 // ---- PNG 图片导出（手机发微信就能直接看）----
