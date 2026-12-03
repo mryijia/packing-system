@@ -429,6 +429,10 @@
     .topbar .actions button {
       padding: 5px 10px; margin-left: 4px; font-size: 12px;
     }
+    /* 顶栏按钮较多时允许横向滑动，避免挤破标题 */
+    .topbar h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .topbar .actions { display: flex; align-items: center; overflow-x: auto; }
+    .topbar .actions button { flex: 0 0 auto; margin-left: 4px; }
 
     .layout {
       grid-template-columns: 1fr;
@@ -527,6 +531,7 @@
     <!-- <button class="btn-cloud" id="btnSync" onclick="syncFromCloud(true)" title="从云端拉取最新数据">☁️ 同步</button>
     <button class="btn-team" id="btnTeam" onclick="setTeamCode()" title="设置/切换团队码">👥 团队码</button>
     <span class="sync-status" id="syncStatus"></span> -->
+    <button onclick="openContainerList()">📋 柜号</button>
     <button onclick="exportCSV()">📄 CSV</button>
     <button onclick="exportPNG()">🖼️ 图片</button>
     <button onclick="exportVisualReport()">📊 HTML</button>
@@ -678,6 +683,21 @@
 </div>
 
 <div class="toast" id="toast"></div>
+
+<!-- 各批次柜号清单模态框 -->
+<div class="modal-overlay" id="containerModal">
+  <div class="modal" style="width:560px">
+    <div class="modal-header">📋 各批次柜号清单</div>
+    <div class="modal-body">
+      <div id="containerList" style="max-height:60vh;overflow-y:auto"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="closeContainerModal()">关闭</button>
+      <button class="btn btn-primary" onclick="copyAllContainers()">📋 复制全部</button>
+      <button class="btn btn-primary" onclick="downloadContainerTxt()">⬇️ 下载 TXT</button>
+    </div>
+  </div>
+</div>
 
 <script>
 // ========== 数据层 ==========
@@ -1001,6 +1021,86 @@ async function copyText(text, label) {
     catch(err) { toast('复制失败'); }
     document.body.removeChild(ta);
   }
+}
+
+// ========== 各批次柜号清单（导出/复制） ==========
+let _containerGroups = [];
+
+function buildContainerGroups() {
+  // 按当前批次顺序分组，只保留有仓库的批次
+  return state.batches
+    .map(b => ({ name: b.name, whs: state.warehouses.filter(w => w.batchId === b.id) }))
+    .filter(g => g.whs.length > 0);
+}
+
+function containerTextOf(g) {
+  return g.whs.map((w, i) => `${i + 1}. ${w.name}${w.note ? '（' + w.note + '）' : ''}`).join('\n');
+}
+
+function openContainerList() {
+  _containerGroups = buildContainerGroups();
+  const el = document.getElementById('containerList');
+  if (_containerGroups.length === 0) {
+    el.innerHTML = '<div style="color:#9ca3af;text-align:center;padding:24px">还没有任何仓库</div>';
+  } else {
+    el.innerHTML = _containerGroups.map((g, gi) => `
+      <div style="margin-bottom:14px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+          <div style="font-weight:600;color:#4f46e5;font-size:13px">📁 ${escapeHtml(g.name)}
+            <span style="color:#9ca3af;font-weight:normal">（${g.whs.length} 个）</span></div>
+          <button class="btn btn-secondary btn-sm" onclick="copyContainerGroup(${gi})">复制本批</button>
+        </div>
+        <div style="font-size:13px;line-height:1.9;background:#f9fafb;border-radius:8px;padding:8px 12px">
+          ${g.whs.map((w, i) => `<div><span style="color:#9ca3af">${i + 1}.</span>
+            <span class="click-copy" onclick="copyContainerItem(${gi},${i})" title="点击复制柜号">${escapeHtml(w.name)}</span>
+            ${w.note ? `<span style="color:#9ca3af;font-size:11px">· ${escapeHtml(w.note)}</span>` : ''}</div>`).join('')}
+        </div>
+      </div>`).join('');
+  }
+  document.getElementById('containerModal').classList.add('show');
+}
+
+function closeContainerModal() {
+  document.getElementById('containerModal').classList.remove('show');
+}
+
+function copyContainerGroup(gi) {
+  const g = _containerGroups[gi];
+  if (g) copyText(containerTextOf(g), g.name);
+}
+
+function copyContainerItem(gi, i) {
+  const g = _containerGroups[gi];
+  if (g && g.whs[i]) copyText(g.whs[i].name, g.whs[i].name);
+}
+
+function buildContainerText() {
+  const groups = _containerGroups.length ? _containerGroups : buildContainerGroups();
+  let out = '各批次柜号清单\n生成时间：' + new Date().toLocaleString('zh-CN') + '\n\n';
+  groups.forEach(g => {
+    out += `【${g.name}】共 ${g.whs.length} 个\n` + containerTextOf(g) + '\n\n';
+  });
+  return out.trimEnd() + '\n';
+}
+
+function copyAllContainers() {
+  const groups = _containerGroups.length ? _containerGroups : buildContainerGroups();
+  if (groups.length === 0) { toast('没有可导出的柜号'); return; }
+  copyText(buildContainerText(), '全部柜号');
+}
+
+function downloadContainerTxt() {
+  const groups = _containerGroups.length ? _containerGroups : buildContainerGroups();
+  if (groups.length === 0) { toast('没有可导出的柜号'); return; }
+  const text = buildContainerText();
+  const blob = new Blob(['\ufeff' + text], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `各批次柜号_${new Date().toISOString().slice(0, 10)}.txt`;
+  a.click();
+  URL.revokeObjectURL(url);
+  toast('柜号清单已下载');
 }
 function markKw(text, kw) {
   if (!kw) return escapeHtml(text);
