@@ -687,7 +687,7 @@
 <!-- 各批次柜号清单模态框 -->
 <div class="modal-overlay" id="containerModal">
   <div class="modal" style="width:560px">
-    <div class="modal-header">📋 各批次柜号清单</div>
+    <div class="modal-header" id="containerModalTitle">📋 柜号清单</div>
     <div class="modal-body">
       <div id="containerList" style="max-height:60vh;overflow-y:auto"></div>
     </div>
@@ -1027,8 +1027,12 @@ async function copyText(text, label) {
 let _containerGroups = [];
 
 function buildContainerGroups() {
-  // 按当前批次顺序分组，只保留有仓库的批次
-  return state.batches
+  // 只导出当前选中的批次（未选时兜底为全部）
+  let batches = state.batches;
+  if (state.selectedBatch !== '') {
+    batches = state.batches.filter(b => b.id === state.selectedBatch);
+  }
+  return batches
     .map(b => ({ name: b.name, whs: state.warehouses.filter(w => w.batchId === b.id) }))
     .filter(g => g.whs.length > 0);
 }
@@ -1039,6 +1043,8 @@ function containerTextOf(g) {
 
 function openContainerList() {
   _containerGroups = buildContainerGroups();
+  const label = state.selectedBatch !== '' ? getBatchName(state.selectedBatch) : '全部批次';
+  document.getElementById('containerModalTitle').textContent = '📋 柜号清单 · ' + label;
   const el = document.getElementById('containerList');
   if (_containerGroups.length === 0) {
     el.innerHTML = '<div style="color:#9ca3af;text-align:center;padding:24px">还没有任何仓库</div>';
@@ -1076,7 +1082,8 @@ function copyContainerItem(gi, i) {
 
 function buildContainerText() {
   const groups = _containerGroups.length ? _containerGroups : buildContainerGroups();
-  let out = '各批次柜号清单\n生成时间：' + new Date().toLocaleString('zh-CN') + '\n\n';
+  const label = state.selectedBatch !== '' ? getBatchName(state.selectedBatch) : '全部批次';
+  let out = `柜号清单 · ${label}\n生成时间：` + new Date().toLocaleString('zh-CN') + '\n\n';
   groups.forEach(g => {
     out += `【${g.name}】共 ${g.whs.length} 个\n` + containerTextOf(g) + '\n\n';
   });
@@ -1097,7 +1104,8 @@ function downloadContainerTxt() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `各批次柜号_${new Date().toISOString().slice(0, 10)}.txt`;
+  const label = (state.selectedBatch !== '' ? getBatchName(state.selectedBatch) : '全部批次').replace(/[\\/:*?"<>|]/g, '_');
+  a.download = `柜号_${label}_${new Date().toISOString().slice(0, 10)}.txt`;
   a.click();
   URL.revokeObjectURL(url);
   toast('柜号清单已下载');
